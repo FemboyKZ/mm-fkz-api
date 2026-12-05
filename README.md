@@ -17,26 +17,7 @@ See [COMMANDS](./COMMANDS.md)
 
 ## Build
 
-### AMBuild
-
-#### Prerequisites
-
-- This repository is cloned recursively (ie. has submodules)
-- [python3](https://www.python.org/)
-- [ambuild](https://github.com/alliedmodders/ambuild), make sure `ambuild` command is available via the `PATH` environment variable;
-- MSVC (VS build tools)/Clang installed for Windows/Linux.
-
-```bash
-mkdir -p build && cd build
-python3 ../configure.py --enable-optimize
-ambuild
-```
-
-### Docker
-
-```bash
-docker compose run --rm build
-```
+See [BUILDING](BUILDING.md)
 
 ## Credits
 

@@ -260,7 +260,8 @@ KHook::Return<void> FKZPlugin::Hook_OnClientConnected(ISource2GameClients *, CPl
 	return {KHook::Action::Ignore};
 }
 
-KHook::Return<void> FKZPlugin::Hook_ClientPutInServer(ISource2GameClients *, CPlayerSlot slot, char const *pszName, ClientPutInServerType_t type, uint64 xuid)
+KHook::Return<void> FKZPlugin::Hook_ClientPutInServer(ISource2GameClients *, CPlayerSlot slot, char const *pszName, ClientPutInServerType_t type,
+													  uint64 xuid)
 {
 	g_PlayerManager.OnClientPutInServer(slot.Get());
 	CS2KZ_ResetPlayer(slot.Get());

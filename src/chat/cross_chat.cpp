@@ -14,7 +14,8 @@
 
 #include "config/config.h"
 #include "chat/cross_chat.h"
-#include "db/database.h"
+#include "chat/menu.h"
+#include "chat/prefs.h"
 #include "common.h"
 #include "http/http_client.h"
 #include "lang/translations.h"
@@ -23,10 +24,9 @@
 #include "fkzapi.h"
 
 #include "game/say.h"
+#include "utils/chat_command.h"
 #include "utils/log.h"
 
-#include "interfaces/sql_mm/sql_mm.h"
-#include "utils/sql.h"
 #include "interfaces/cs2admin/ics2admin.h"
 
 #include <engine2/igameeventsystem.h>
@@ -58,7 +58,6 @@ static double g_nextRetryTime;   // earliest time to (re)open the stream
 static double g_retryDelay = CHAT_RETRY_SECONDS;
 static double g_nextRelayTime[MAXPLAYERS + 1];
 static int g_parseFailures; // consecutive replies we could not read
-static bool g_muted[MAXPLAYERS + 1];
 
 // Prints a chat line to everyone in the filter. Uses TextMsg/HUD_PRINTTALK
 static void SendChatLine(const CRecipientFilter &filter, const char *line)
@@ -110,7 +109,8 @@ static std::string StripChatControls(const char *text)
 	return out;
 }
 
-static void PrintCrossChat(const char *rawAlias, const char *rawName, const char *rawMessage, bool muted)
+static void PrintCrossChat(const std::string &game, const std::string &steamId, const char *rawAlias, const char *rawName, const char *rawMessage,
+						   bool muted)
 {
 	const std::string aliasText = StripChatControls(rawAlias);
 	const std::string nameText = StripChatControls(rawName);
@@ -123,7 +123,7 @@ static void PrintCrossChat(const char *rawAlias, const char *rawName, const char
 	for (int slot = 0; slot < MAXPLAYERS; slot++)
 	{
 		const PlayerInfo *p = g_PlayerManager.Get(slot);
-		if (!p || !p->inGame || p->fakePlayer || g_muted[slot])
+		if (!p || !p->inGame || p->fakePlayer || !FKZ_CrossChatPrefs(slot).Shows(game, steamId))
 		{
 			continue;
 		}
@@ -137,7 +137,7 @@ static void PrintCrossChat(const char *rawAlias, const char *rawName, const char
 		filter.MakeReliable();
 		filter.AddRecipient(slot);
 
-		// A muted sender has cross-chat hidden, so tag their name to warn everyone else that replies won't reach them.
+		// A muted sender doesn't see messages from here, so tag their name to warn everyone else that replies won't reach them.
 		const std::string tag = muted ? " " CHAT_RED + FKZ_Translate(slot, "(muted)") + CHAT_DEFAULT : "";
 		char line[768]; // fits [alias<=64] name<=64: message<=512 + control bytes
 		snprintf(line, sizeof(line), " " CHAT_ORCHID "[%s]" CHAT_DEFAULT " %s%s: %s", alias, name, tag.c_str(), message);
@@ -145,13 +145,15 @@ static void PrintCrossChat(const char *rawAlias, const char *rawName, const char
 	}
 }
 
-static void NotifyMuteState(int slot, bool muted)
+static void SetOff(int slot, bool off)
 {
+	FKZ_CrossChat_SetOff(slot, off);
+
 	CRecipientFilter filter;
 	filter.MakeReliable();
 	filter.AddRecipient(slot);
 	char text[192];
-	if (muted)
+	if (off)
 	{
 		char prefix = g_FKZConfig.general.commandPrefix[0] ? g_FKZConfig.general.commandPrefix[0] : g_FKZConfig.general.silentCommandPrefix[0];
 		snprintf(text, sizeof(text), FKZ_Translate(slot, "Cross-server messages hidden. Type %ccrosschat to show.").c_str(), prefix);
@@ -163,68 +165,6 @@ static void NotifyMuteState(int slot, bool muted)
 	char line[256];
 	snprintf(line, sizeof(line), " " CHAT_ORCHID "[CrossChat]" CHAT_DEFAULT " %s", text);
 	SendChatLine(filter, line);
-}
-
-// Persist the current mute state for the player in this slot.
-// Upsert keyed by steamID. char[] query binds the non-format Query overload.
-static void SavePref(int slot)
-{
-	if (!FKZ_Database_IsReady())
-	{
-		return;
-	}
-	const PlayerInfo *p = g_PlayerManager.Get(slot);
-	if (!p || p->fakePlayer || p->steamid64 == 0)
-	{
-		return;
-	}
-
-	int muted = g_muted[slot] ? 1 : 0;
-	char query[256];
-	if (Database_GetConnection().IsMySQL())
-	{
-		snprintf(query, sizeof(query),
-				 "INSERT INTO %s (steamid, crosschat_muted) VALUES "
-				 "(%llu, %d) ON DUPLICATE KEY UPDATE crosschat_muted = %d;",
-				 Database_PrefsTable(), (unsigned long long)p->steamid64, muted, muted);
-	}
-	else
-	{
-		snprintf(query, sizeof(query),
-				 "INSERT INTO %s (steamid, crosschat_muted) VALUES "
-				 "(%llu, %d) ON CONFLICT(steamid) DO UPDATE SET crosschat_muted = "
-				 "%d;",
-				 Database_PrefsTable(), (unsigned long long)p->steamid64, muted, muted);
-	}
-
-	Database_GetConnection().Query(query, nullptr);
-}
-
-void FKZ_CrossChat_LoadPrefs(int slot, uint64_t steamId64)
-{
-	if (!FKZ_Database_IsReady() || !mmu::ValidSlot(slot) || steamId64 == 0)
-	{
-		return;
-	}
-
-	char query[256];
-	snprintf(query, sizeof(query), "SELECT crosschat_muted FROM %s WHERE steamid = %llu;", Database_PrefsTable(), (unsigned long long)steamId64);
-
-	Database_GetConnection().Query(query,
-								   [slot, steamId64](ISQLQuery *q)
-								   {
-									   // The slot may have been recycled before this async result arrived.
-									   const PlayerInfo *p = g_PlayerManager.Get(slot);
-									   if (!q || !p || p->steamid64 != steamId64)
-									   {
-										   return;
-									   }
-									   ISQLResult *result = q->GetResultSet();
-									   if (result && result->FetchRow())
-									   {
-										   g_muted[slot] = result->GetInt(0) != 0;
-									   }
-								   });
 }
 
 static void OnChatPost(bool /*success*/, int statusCode, const char * /*body*/, uint32 /*len*/, void * /*data*/)
@@ -297,13 +237,18 @@ bool FKZ_CrossChat_OnDispatchConCommand(ConCommandRef cmd, const CCommandContext
 	bool silent = g_FKZConfig.general.silentCommandPrefix.find(text[0]) != std::string::npos;
 	bool isCommand = silent || g_FKZConfig.general.commandPrefix.find(text[0]) != std::string::npos;
 
-	// Mute toggle.
-	std::string command = text.substr(1, text.find_first_of(" \t", 1) - 1);
-	if (isCommand && V_stricmp(command.c_str(), "crosschat") == 0)
+	const std::vector<std::string> words = mmu::SplitArgs(text.substr(1));
+	if (isCommand && !words.empty() && V_stricmp(words[0].c_str(), "crosschat") == 0)
 	{
-		g_muted[slot] = !g_muted[slot];
-		NotifyMuteState(slot, g_muted[slot]);
-		SavePref(slot);
+		const char *arg = words.size() > 1 ? words[1].c_str() : "";
+		if (V_stricmp(arg, "on") == 0 || V_stricmp(arg, "off") == 0)
+		{
+			SetOff(slot, V_stricmp(arg, "off") == 0);
+		}
+		else if (!g_CrossChatMenu.ShowMain(slot))
+		{
+			SetOff(slot, !FKZ_CrossChatPrefs(slot).off);
+		}
 		return silent;
 	}
 
@@ -336,9 +281,19 @@ bool FKZ_CrossChat_OnDispatchConCommand(ConCommandRef cmd, const CCommandContext
 	char steamId[32];
 	snprintf(steamId, sizeof(steamId), "%llu", (unsigned long long)p->steamid64);
 
+	const CrossChatPrefs &prefs = FKZ_CrossChatPrefs(slot);
+	std::string hiddenGames;
+	for (const char *game : kCrossChatGames)
+	{
+		if (prefs.hidden.count(game))
+		{
+			hiddenGames += (hiddenGames.empty() ? "\"" : ",\"") + std::string(game) + "\"";
+		}
+	}
+
 	std::string body = "{\"ip\":\"" + FKZ_JsonEscape(ip) + "\",\"port\":" + std::to_string(port) + ",\"steamid\":\"" + steamId + "\",\"name\":\""
 					   + FKZ_JsonEscape(p->name.c_str()) + "\",\"message\":\"" + FKZ_JsonEscape(text.c_str())
-					   + "\",\"muted\":" + (g_muted[slot] ? "true" : "false") + "}";
+					   + "\",\"muted\":" + (prefs.off ? "true" : "false") + ",\"hidden_games\":[" + hiddenGames + "]}";
 
 	std::string url = g_FKZConfig.apiUrl + "/chat/messages";
 	g_HttpClient.Request("POST", url.c_str(), body.c_str(), 10, OnChatPost, nullptr);
@@ -404,7 +359,8 @@ static void OnChatStream(bool /*success*/, int statusCode, const char *body, uin
 				std::string alias = mmu::json::StringField(m, "alias");
 				std::string name = mmu::json::StringField(m, "name");
 				std::string message = mmu::json::StringField(m, "message");
-				PrintCrossChat(alias.c_str(), name.c_str(), message.c_str(), mmu::json::BoolField(m, "muted", false));
+				PrintCrossChat(mmu::json::StringField(m, "game"), mmu::json::StringField(m, "steamid"), alias.c_str(), name.c_str(), message.c_str(),
+							   mmu::json::BoolField(m, "muted", false));
 			}
 		}
 	}
@@ -452,12 +408,4 @@ void FKZ_CrossChat_Tick(bool hasHumans)
 		return;
 	}
 	StartChatStream();
-}
-
-void FKZ_CrossChat_OnClientDisconnect(int slot)
-{
-	if (mmu::ValidSlot(slot))
-	{
-		g_muted[slot] = false;
-	}
 }

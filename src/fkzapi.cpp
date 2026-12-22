@@ -9,6 +9,8 @@
 #include "api/api.h"
 #include "config/config.h"
 #include "chat/cross_chat.h"
+#include "chat/menu.h"
+#include "chat/prefs.h"
 #include "kz/cs2kz.h"
 #include "lang/translations.h"
 #include "db/database.h"
@@ -166,6 +168,7 @@ bool FKZPlugin::Unload(char *error, size_t maxlen)
 	m_DispatchConCommand.Remove(g_pCVar);
 
 	mmu::cvarquery::Shutdown();
+	g_CrossChatMenu.Shutdown();
 	g_HttpClient.ReleasePending();
 	FKZ_Database_Cleanup();
 
@@ -179,17 +182,20 @@ void FKZPlugin::AllPluginsLoaded()
 	g_HttpClient.Init();
 	FKZ_Database_Init();
 	CS2KZ_Refresh();
+	g_CrossChatMenu.Refresh();
 }
 
 void FKZPlugin::OnPluginLoad(PluginId /*id*/)
 {
 	CS2KZ_Refresh();
+	g_CrossChatMenu.Refresh();
 	FKZ_Database_Refresh();
 }
 
 void FKZPlugin::OnPluginUnload(PluginId id)
 {
 	CS2KZ_Refresh();
+	g_CrossChatMenu.Refresh();
 	FKZ_Database_Refresh();
 	g_FKZApi.DropOwnedBy(id);
 }
@@ -266,7 +272,7 @@ KHook::Return<void> FKZPlugin::Hook_ClientPutInServer(ISource2GameClients *, CPl
 	g_PlayerManager.OnClientPutInServer(slot.Get());
 	CS2KZ_ResetPlayer(slot.Get());
 
-	// Load saved cross-chat state once the player has a real steamID.
+	// Load saved cross-chat prefs once the player has a real steamID.
 	if (type != CLIENT_PUT_IN_SERVER_FAKE_PLAYER)
 	{
 		FKZ_CrossChat_LoadPrefs(slot.Get(), xuid);

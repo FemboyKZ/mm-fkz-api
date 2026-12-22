@@ -17,6 +17,8 @@ for sdk_target in MMSPlugin.sdk_targets:
         "src/fkzapi.cpp",
         "src/api/api.cpp",
         "src/chat/cross_chat.cpp",
+        "src/chat/menu.cpp",
+        "src/chat/prefs.cpp",
         "src/config/config.cpp",
         "src/db/database.cpp",
         "src/http/http_client.cpp",

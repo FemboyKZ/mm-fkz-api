@@ -13,7 +13,50 @@
 		"en"	"Cross-server messages shown."
 	}
 
-	// After the name of a sender who has cross-chat hidden
+	// The !crosschat menu
+	"Cross-server chat"
+	{
+		"en"	"Cross-server chat"
+	}
+	"Show cross-server messages"
+	{
+		"en"	"Show cross-server messages"
+	}
+	// %s: CS2 or CS:GO
+	"Messages from %s"
+	{
+		"en"	"Messages from %s"
+	}
+	"Players by server"
+	{
+		"en"	"Players by server"
+	}
+	"Loading..."
+	{
+		"en"	"Loading..."
+	}
+	"Could not load the players"
+	{
+		"en"	"Could not load the players"
+	}
+	"No other server is online"
+	{
+		"en"	"No other server is online"
+	}
+	"Muted players"
+	{
+		"en"	"Muted players"
+	}
+	"No muted players"
+	{
+		"en"	"No muted players"
+	}
+	"Muted"
+	{
+		"en"	"Muted"
+	}
+
+	// After the name of a sender who doesn't see messages from this server
 	"(muted)"
 	{
 		"en"	"(muted)"
